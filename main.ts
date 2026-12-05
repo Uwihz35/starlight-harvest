@@ -7,7 +7,7 @@
 // Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
@@ -15,12 +15,32 @@ import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-g
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
+// The grader hands the program a read-only copy of the repository, so
+// cpSync would carry those read-only modes into the output: files 0444
+// and directories 0555. The output rules want plain readable files and
+// traversable directories instead, so every entry copied under the
+// output directory is normalised in place: directories to 0755 and
+// files to 0644. The output directory itself is never touched.
+function normaliseModes(dir: string): void {
+  chmodSync(dir, 0o755);
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) {
+      normaliseModes(path);
+    } else {
+      chmodSync(path, 0o644);
+    }
+  }
+}
+
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) {
   cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 }
+normaliseModes(join(out, 'game'));
+normaliseModes(join(out, 'screenshots'));
 
 // The scorer's own caps: only text_max_bytes shapes the dossier bytes; the
 // others refuse an entry the scorer would refuse (more than 4 screenshots or
@@ -36,6 +56,7 @@ const caps: DossierCaps = {
 
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
+  chmodSync(join(out, 'dossier.json'), 0o644);
   console.log('Starlight Harvest handed in: game/, screenshots/ and dossier.json written to ' + out);
 } catch (err) {
   if (err instanceof DossierError) {
